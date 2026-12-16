@@ -31,6 +31,7 @@ class _ChapterInputWidgetState extends State<ChapterInputWidget> {
   void _onMangaChapterChanged() {
     if (_chapterController.text != widget.manga.currentChapter.toString()) {
       _chapterController.text = widget.manga.currentChapter.toString();
+      if (mounted) setState(() {});
     }
   }
 
@@ -69,7 +70,10 @@ class _ChapterInputWidgetState extends State<ChapterInputWidget> {
             ),
           ),
           SizedBox(
-            width: widget.small ? 30 : 45,
+            width: (() {
+              final int digits = _chapterController.text.length.clamp(3, 6);
+              return widget.small ? (digits * 11.0 + 10.0) : (digits * 13.0 + 14.0);
+            })(),
             child: TextField(
               controller: _chapterController,
               textAlign: TextAlign.center,
@@ -82,6 +86,7 @@ class _ChapterInputWidgetState extends State<ChapterInputWidget> {
                 color: Theme.of(context).colorScheme.primary,
               ),
               onChanged: (String value) {
+                setState(() {});
                 int? newChapter = int.tryParse(value);
                 if (newChapter != null) {
                   widget.onChapterChanged(newChapter);

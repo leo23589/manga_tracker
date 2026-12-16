@@ -1,5 +1,6 @@
 import '../providers/manga_provider.dart';
 
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -8,6 +9,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import '../models/manga.dart';
 
+import '../services/drive_sync_service.dart';
 import '../services/extension_server_service.dart';
 
 class StatsPage extends StatelessWidget {
@@ -37,9 +39,16 @@ class StatsPage extends StatelessWidget {
         allowedExtensions: ['json'],
       );
 
-      if (result != null) {
-        File file = File(result.files.single.path!);
-        String content = await file.readAsString();
+      if (result != null && result.files.isNotEmpty) {
+        final picked = result.files.single;
+        final String content;
+        if (picked.path != null && picked.path!.isNotEmpty) {
+          content = await File(picked.path!).readAsString();
+        } else if (picked.bytes != null) {
+          content = utf8.decode(picked.bytes!);
+        } else {
+          throw Exception('Selected file could not be read.');
+        }
         bool success = await collection.importData(content);
 
         if (context.mounted) {
@@ -60,10 +69,107 @@ class StatsPage extends StatelessWidget {
     }
   }
 
+  Future<void> _signInToDrive(BuildContext context, DriveSyncService driveSync) async {
+    final success = await driveSync.signIn();
+    if (!context.mounted) return;
+    if (success) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Connected to Google Drive (${driveSync.currentUserEmail ?? "account"}).'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } else if (driveSync.lastError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(driveSync.lastError!),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
+
+  Future<void> _backupToDrive(
+    BuildContext context,
+    MangaCollectionData collection,
+    DriveSyncService driveSync,
+  ) async {
+    final json = await collection.getExportJson();
+    final success = await driveSync.backupToDrive(json);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(success ? 'Backup uploaded to Google Drive!' : (driveSync.lastError ?? 'Google Drive backup failed.')),
+        backgroundColor: success ? Colors.green : Colors.red,
+      ),
+    );
+  }
+
+  Future<void> _restoreFromDrive(
+    BuildContext context,
+    MangaCollectionData collection,
+    DriveSyncService driveSync,
+  ) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return AlertDialog(
+          title: const Text('Restore from Google Drive?'),
+          content: const Text(
+            'This will replace your current local manga library with the latest backup stored in Google Drive.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: const Text('Restore'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true || !context.mounted) return;
+
+    final content = await driveSync.restoreFromDrive();
+    if (!context.mounted) return;
+    if (content == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(driveSync.lastError ?? 'No backup found in Google Drive.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    final success = await collection.importData(content);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(success ? 'Library restored from Google Drive!' : 'Invalid backup file in Google Drive.'),
+        backgroundColor: success ? Colors.green : Colors.red,
+      ),
+    );
+  }
+
+  String _formatBackupTime(DateTime dt) {
+    final String y = dt.year.toString().padLeft(4, '0');
+    final String m = dt.month.toString().padLeft(2, '0');
+    final String d = dt.day.toString().padLeft(2, '0');
+    final String hh = dt.hour.toString().padLeft(2, '0');
+    final String mm = dt.minute.toString().padLeft(2, '0');
+    return '$y-$m-$d $hh:$mm';
+  }
+
   @override
   Widget build(BuildContext context) {
     final MangaCollectionData mangaCollection = context.watch<MangaCollectionData>();
     final ExtensionServerService serverService = context.watch<ExtensionServerService>();
+    final DriveSyncService driveSync = context.watch<DriveSyncService>();
     final List<Manga> mangas = mangaCollection.mangas;
 
     final int totalMangas = mangas.length;
@@ -158,6 +264,160 @@ class StatsPage extends StatelessWidget {
 
             // Backup Section
             const Text("Backup & Restore", style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: const Color(0xFF1A1A24),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: driveSync.isConnected
+                      ? const Color(0xFF38BDF8).withAlpha((255 * 0.35).round())
+                      : Colors.white12,
+                  width: 1,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Icon(
+                              driveSync.isConnected ? Icons.cloud_done : Icons.cloud_off,
+                              color: driveSync.isConnected ? const Color(0xFF38BDF8) : Colors.white54,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    driveSync.isConnected ? "Google Drive Connected" : "Google Drive Sync",
+                                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                                  ),
+                                  Text(
+                                    driveSync.isConnected
+                                        ? (driveSync.currentUserEmail ?? driveSync.currentUserName ?? "Signed in")
+                                        : (driveSync.isSupported
+                                            ? "Sync your library privately in Google Drive"
+                                            : "Supported on macOS and Android"),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: driveSync.isConnected ? Colors.white70 : Colors.white54,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  if (driveSync.isConnected && driveSync.lastBackupTime != null)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 2),
+                                      child: Text(
+                                        "Last backup: ${_formatBackupTime(driveSync.lastBackupTime!)}",
+                                        style: const TextStyle(fontSize: 11, color: Colors.white38),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (driveSync.isConnected)
+                        TextButton(
+                          onPressed: driveSync.isSyncing ? null : () => driveSync.signOut(),
+                          child: const Text("Sign Out", style: TextStyle(color: Colors.redAccent)),
+                        )
+                      else
+                        ElevatedButton.icon(
+                          onPressed: (!driveSync.isSupported || driveSync.isSigningIn)
+                              ? null
+                              : () => _signInToDrive(context, driveSync),
+                          icon: driveSync.isSigningIn
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.login, size: 18),
+                          label: Text(driveSync.isSigningIn ? "Signing in..." : "Sign In"),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF6366F1).withAlpha((255 * 0.35).round()),
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (driveSync.isConnected) ...[
+                    const SizedBox(height: 12),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                "Auto-Backup to Drive",
+                                style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                              ),
+                              Text(
+                                "Automatically syncs 5s after any library change",
+                                style: TextStyle(fontSize: 11, color: Colors.white54),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          value: driveSync.autoBackupEnabled,
+                          activeThumbColor: const Color(0xFF38BDF8),
+                          onChanged: (bool value) => driveSync.setAutoBackupEnabled(value),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: driveSync.isSyncing
+                                ? null
+                                : () => _backupToDrive(context, mangaCollection, driveSync),
+                            icon: driveSync.isSyncing
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.cloud_upload),
+                            label: const Text("Backup to Drive"),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF38BDF8).withAlpha((255 * 0.25).round()),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: driveSync.isSyncing
+                                ? null
+                                : () => _restoreFromDrive(context, mangaCollection, driveSync),
+                            icon: const Icon(Icons.cloud_download),
+                            label: const Text("Restore from Drive"),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF10B981).withAlpha((255 * 0.25).round()),
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
             const SizedBox(height: 12),
             Row(
               children: [

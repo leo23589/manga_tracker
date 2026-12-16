@@ -3,6 +3,7 @@ import '../providers/manga_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../services/drive_sync_service.dart';
 import '../services/extension_server_service.dart';
 import '../main.dart';
 
@@ -79,6 +80,8 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
     _animateProgressTo(0.40, "Loading library data...", 400);
     final collection = context.read<MangaCollectionData>();
     final serverService = context.read<ExtensionServerService>();
+    final driveSync = context.read<DriveSyncService>();
+    collection.onDataSaved = () => driveSync.scheduleAutoBackup(collection.getExportJson);
     // Slight artificial delay to allow smooth bar transition to 40%
     await Future.delayed(const Duration(milliseconds: 450));
     if (!mounted) return;

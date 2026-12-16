@@ -6,6 +6,7 @@ import 'pages/manga_list_page.dart';
 import 'pages/search_page.dart';
 import 'pages/splash_screen.dart';
 import 'pages/stats_page.dart';
+import 'services/drive_sync_service.dart';
 import 'services/extension_server_service.dart';
 import 'services/mangadex_service.dart';
 import 'services/anilist_service.dart';
@@ -29,6 +30,9 @@ class MangaApp extends StatelessWidget {
         ),
         ChangeNotifierProvider<ExtensionServerService>(
           create: (BuildContext context) => ExtensionServerService(),
+        ),
+        ChangeNotifierProvider<DriveSyncService>(
+          create: (BuildContext context) => DriveSyncService()..signInSilently(),
         ),
       ],
       builder: (BuildContext context, Widget? child) {

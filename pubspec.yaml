@@ -18,7 +18,7 @@ dependencies:
   share_plus: ^10.1.0
   file_picker: ^8.1.2
   http: ^1.2.0
-  flutter_local_notifications: ^18.0.1
+  flutter_local_notifications: ^19.0.0
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -28,6 +28,9 @@ dev_dependencies:
 flutter_launcher_icons:
   android: true
   ios: true
+  macos:
+    generate: true
+    image_path: "assets/icon/app_icon.png"
   image_path: "assets/icon/app_icon.png"
   adaptive_icon_background: "#FFFFFF"
   adaptive_icon_foreground: "assets/icon/app_icon.png"

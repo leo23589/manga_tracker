@@ -33,3 +33,7 @@ build/
 **/android/app/debug
 **/android/app/profile
 **/android/app/release
+
+# Google / Firebase credentials (keep local, do not push)
+macos/Runner/GoogleService-Info.plist
+android/app/google-services.json

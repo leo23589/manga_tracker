@@ -151,20 +151,27 @@ class Manga extends ChangeNotifier {
   }
 
   factory Manga.fromMap(Map<String, dynamic> map) {
+    final DateTime? parsedCreatedAt = map['createdAt'] != null
+        ? DateTime.tryParse(map['createdAt'].toString())
+        : null;
+    final DateTime? parsedLastUpdated = map['lastUpdated'] != null
+        ? DateTime.tryParse(map['lastUpdated'].toString())
+        : null;
+
     return Manga(
-      title: map['title'],
-      currentChapter: map['currentChapter'],
-      imagePath: map['imagePath'],
-      synopsis: map['synopsis'] ?? '',
+      title: (map['title'] ?? 'Untitled').toString(),
+      currentChapter: (map['currentChapter'] as num?)?.toInt() ?? 1,
+      imagePath: map['imagePath']?.toString(),
+      synopsis: (map['synopsis'] ?? '').toString(),
       themes: List<String>.from(map['themes'] ?? <String>[]),
-      rating: map['rating'] ?? 0,
-      status: MangaStatusExtension.fromString(map['status']),
-      mangadexId: map['mangadexId'],
-      anilistId: map['anilistId'],
+      rating: (map['rating'] as num?)?.toInt() ?? 0,
+      status: MangaStatusExtension.fromString(map['status']?.toString()),
+      mangadexId: map['mangadexId']?.toString(),
+      anilistId: (map['anilistId'] as num?)?.toInt(),
       altTitles: List<String>.from(map['altTitles'] ?? <String>[]),
       sourceUrls: List<String>.from(map['sourceUrls'] ?? <String>[]),
-      createdAt: DateTime.parse(map['createdAt']),
-      lastUpdated: DateTime.parse(map['lastUpdated']),
+      createdAt: parsedCreatedAt,
+      lastUpdated: parsedLastUpdated,
     );
   }
 

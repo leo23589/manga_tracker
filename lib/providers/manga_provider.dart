@@ -13,6 +13,7 @@ class MangaCollectionData extends ChangeNotifier {
   bool _needsSorting = true;
   
   Timer? _saveDebouncer;
+  VoidCallback? onDataSaved;
 
   MangaCollectionData() {
     _loadData();
@@ -59,6 +60,7 @@ class MangaCollectionData extends ChangeNotifier {
       // Notify listeners after the debounced save to smoothly reorder the UI list
       // This prevents items from jumping around while the user is actively clicking "+"
       notifyListeners();
+      onDataSaved?.call();
     });
   }
   
@@ -70,17 +72,7 @@ class MangaCollectionData extends ChangeNotifier {
         manga.addListener(_scheduleSave);
       }
     } else {
-      _mangas = [
-        Manga(
-          title: "One Piece",
-          currentChapter: 1080,
-          synopsis: "Monkey D. Luffy, a boy whose body gained the properties of rubber...",
-          themes: ["Adventure", "Fantasy", "Action", "Comedy", "Manga"],
-          rating: 9,
-          status: MangaStatus.reading,
-        )..addListener(_scheduleSave),
-      ];
-      _scheduleSave();
+      _mangas = <Manga>[];
     }
     _needsSorting = true;
     notifyListeners();

@@ -1,39 +1,35 @@
 # Google Sign-In & Google Drive Sync on macOS
 
-## Current Status & Why it failed in Flutter
-The automatic integration of Google Sign-In (`google_sign_in` package) via Dart/Flutter was intentionally rolled back. 
-While the Android integration works seamlessly, the macOS integration requires manual configuration within Xcode that cannot be automated via Dart scripts alone. Furthermore, the `googleapis_auth` package currently throws `undefined_method` errors in the Dart compiler when targeting macOS due to conflicting platform-specific implementations.
+## Statut actuel — Ce qui est déjà fait
 
-## How to implement Google Sign-In on macOS (Native Approach)
+L'intégration native macOS (100 % frameworks Apple natifs `AuthenticationServices` + `CryptoKit`, sans CocoaPods, sans `google_sign_in`, sans `googleapis_auth`, et sans erreur Keychain) et le branchement Flutter sont terminés :
 
-If you strictly require Google Authentication on the macOS build of this application, you must bypass the standard Flutter `google_sign_in` wrapper and configure the native SDK directly in Xcode.
+- [x] **Fichiers de configuration Google locaux (ignorés par Git)** :
+  - `macos/Runner/GoogleService-Info.plist` présent localement et copié dans les ressources du bundle `.app`.
+  - `android/app/google-services.json` présent localement pour Android.
+  - Les deux fichiers sont ajoutés dans `.gitignore` afin de ne pas être commités ni poussés.
+- [x] **Build macOS 100 % SPM** : `flutter_local_notifications` mis à jour vers `^19.0.0` (compatible SPM), `macos/Podfile` et les includes Pods supprimés de `Flutter-Debug.xcconfig` / `Flutter-Release.xcconfig`, et `NotificationService` configuré pour macOS.
+- [x] **URL Types & Client ID (`macos/Runner/Info.plist`)** : `GIDClientID` et `CFBundleURLTypes` (`REVERSED_CLIENT_ID`) configurés.
+- [x] **Entitlements réseau** : `com.apple.security.network.client` activé dans `macos/Runner/DebugProfile.entitlements` et `macos/Runner/Release.entitlements`.
+- [x] **MethodChannel Swift natif (`macos/Runner/MainFlutterWindow.swift`)** :
+  - Authentification OAuth 2.0 + PKCE (`S256`) via `ASWebAuthenticationSession` (utilise le `CLIENT_ID` et `REVERSED_CLIENT_ID` de `GoogleService-Info.plist`).
+  - Canal `com.manga_tracker/google_auth` implémenté avec `signIn`, `signInSilently`, `getAccessToken` (rafraîchissement automatique via `refresh_token`) et `signOut` (révocation + suppression locale) pour le scope `https://www.googleapis.com/auth/drive.appdata`.
+  - Persistance de session dans le dossier `Application Support` sandboxé de l'app (`0600`) : fonctionne sans certificat Apple Developer ni entitlement Keychain Sharing.
+- [x] **Service Flutter (`lib/services/drive_sync_service.dart`)** : appels directs à l'API REST Google Drive v3 via `http` (sauvegarde et restauration de `manga_tracker_backup.json` dans `appDataFolder`).
+- [x] **Interface utilisateur (`lib/main.dart`, `lib/pages/stats_page.dart`)** : `DriveSyncService` enregistré dans `MultiProvider` et carte **Google Drive Sync** ajoutée dans *Settings & Stats → Backup & Restore*.
 
-### Step 1: Xcode Setup
-1. Open the macOS workspace: `open macos/Runner.xcworkspace`
-2. Ensure your `GoogleService-Info.plist` is properly linked. Do not just paste it in the Finder folder. Drag and drop it into the `Runner` folder inside the Xcode interface and check the "Copy items if needed" box.
+---
 
-### Step 2: Configure URL Types
-1. In Xcode, click on the **Runner** project in the left sidebar.
-2. Go to the **Info** tab.
-3. Scroll down to **URL Types** and click the `+` button.
-4. Open your `GoogleService-Info.plist` file, copy the string next to `REVERSED_CLIENT_ID` (e.g., `com.googleusercontent.apps.12345...`).
-5. Paste this reversed ID into the **URL Schemes** box in Xcode.
+## Ce qu'il reste à faire
 
-### Step 3: Entitlements
-Ensure your application has the correct network permissions. Open `macos/Runner/DebugProfile.entitlements` and `Release.entitlements` and verify:
-```xml
-<key>com.apple.security.network.client</key>
-<true/>
-```
+### 1. Vérifier la Google Drive API sur Google Cloud Console
+- [ ] Activer la **Google Drive API** (`drive.googleapis.com`) sur le projet `manga-tracker-517213` :
+  https://console.cloud.google.com/apis/library/drive.googleapis.com?project=manga-tracker-517213
+- [ ] Vérifier que ton compte Google est bien ajouté dans les **Test users** (si l'app OAuth est en mode Testing) et que le scope `https://www.googleapis.com/auth/drive.appdata` est autorisé.
 
-### Step 4: Native Swift Integration (Method Channels)
-Since the Dart package fails to compile the macOS client correctly, you must write the Google Sign-In logic in Swift and pass the Auth Token back to Flutter using a `MethodChannel`.
+### 2. Tester le flux complet sur macOS
+- [ ] Relancer l'application macOS (`flutter run -d macos`).
+- [ ] Tester **Sign In** → **Backup to Drive** → redémarrer l'app pour vérifier la reconnexion automatique → tester **Restore from Drive** et **Sign Out**.
 
-1. Open `macos/Runner/MainFlutterWindow.swift`.
-2. Import the native Google Sign-In SDK (`import GoogleSignIn`).
-3. Set up a `FlutterMethodChannel` (e.g., `com.manga_tracker/google_auth`).
-4. Implement the native `GIDSignIn.sharedInstance.signIn` function.
-5. Once the Swift code successfully retrieves the Google Auth Token and the Google Drive Scopes, send the token back through the MethodChannel to your Dart code.
-6. In your Dart code, use `googleapis_auth` manually with the raw access token provided by Swift instead of using the `google_sign_in` wrapper.
-
-**Warning:** This is an advanced workflow that requires maintaining custom Swift code. If cloud synchronization is the only goal, migrating the local JSON storage to **Firebase Firestore** with Email/Password authentication is highly recommended as a more stable, cross-platform alternative.
+### 3. (Optionnel) Support Android / iOS
+- [ ] `DriveSyncService.isSupported` est actuellement activé uniquement sur macOS. Pour activer Google Drive Sync sur Android ou iOS, implémenter le même `MethodChannel` (`com.manga_tracker/google_auth`) sur ces plateformes.
