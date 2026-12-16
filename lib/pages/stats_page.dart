@@ -146,7 +146,7 @@ class StatsPage extends StatelessWidget {
       return;
     }
 
-    final success = await collection.importData(content);
+    final success = await collection.importData(content, notifyAutoBackup: false);
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -359,11 +359,11 @@ class StatsPage extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                "Auto-Backup to Drive",
+                                "Auto-Sync with Drive",
                                 style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                               ),
                               Text(
-                                "Automatically syncs 5s after any library change",
+                                "Pulls latest backup on launch & backs up 5s after changes",
                                 style: TextStyle(fontSize: 11, color: Colors.white54),
                               ),
                             ],

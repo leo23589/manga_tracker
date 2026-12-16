@@ -14,9 +14,12 @@ class MangaCollectionData extends ChangeNotifier {
   
   Timer? _saveDebouncer;
   VoidCallback? onDataSaved;
+  late final Future<void> _loadFuture;
+
+  Future<void> get initialized => _loadFuture;
 
   MangaCollectionData() {
-    _loadData();
+    _loadFuture = _loadData();
   }
 
   MangaSortOption get sortOption => _sortOption;
@@ -78,7 +81,7 @@ class MangaCollectionData extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<bool> importData(String jsonString) async {
+  Future<bool> importData(String jsonString, {bool notifyAutoBackup = true}) async {
     final importedMangas = await _repository.importMangasFromJson(jsonString);
     if (importedMangas != null) {
       for (var manga in _mangas) {
@@ -89,7 +92,12 @@ class MangaCollectionData extends ChangeNotifier {
         manga.addListener(_scheduleSave);
       }
       _needsSorting = true;
-      _scheduleSave();
+      if (notifyAutoBackup) {
+        _scheduleSave();
+      } else {
+        _saveDebouncer?.cancel();
+        await _repository.saveMangas(_mangas);
+      }
       notifyListeners();
       return true;
     }

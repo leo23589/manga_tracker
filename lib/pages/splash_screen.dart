@@ -77,20 +77,29 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
     if (!mounted) return;
 
     // Step 1: Loading library
-    _animateProgressTo(0.40, "Loading library data...", 400);
+    _animateProgressTo(0.35, "Loading library data...", 350);
     final collection = context.read<MangaCollectionData>();
     final serverService = context.read<ExtensionServerService>();
     final driveSync = context.read<DriveSyncService>();
+    await collection.initialized;
     collection.onDataSaved = () => driveSync.scheduleAutoBackup(collection.getExportJson);
-    // Slight artificial delay to allow smooth bar transition to 40%
-    await Future.delayed(const Duration(milliseconds: 450));
     if (!mounted) return;
 
-    // Step 2: Starting server
-    _animateProgressTo(0.85, "Starting extension sync server...", 400);
+    // Step 2: Pulling latest backup from Google Drive (if connected & newer)
+    _animateProgressTo(0.65, "Syncing with Google Drive...", 350);
+    final pulledJson = await driveSync.pullBackupOnStartup(
+      localIsEmpty: collection.mangas.isEmpty,
+    );
+    if (pulledJson != null && mounted) {
+      await collection.importData(pulledJson, notifyAutoBackup: false);
+    }
+    if (!mounted) return;
+
+    // Step 3: Starting server
+    _animateProgressTo(0.85, "Starting extension sync server...", 350);
     await serverService.startServer(collection);
     // Slight artificial delay to allow smooth bar transition to 85%
-    await Future.delayed(const Duration(milliseconds: 450));
+    await Future.delayed(const Duration(milliseconds: 300));
     if (!mounted) return;
 
     // Step 3: Complete

@@ -20,14 +20,19 @@ class DriveSyncService extends ChangeNotifier {
   String? _currentUserName;
   String? _lastError;
   DateTime? _lastBackupTime;
+  DateTime? _lastSyncedRemoteTimeUtc;
 
   bool _isSigningIn = false;
   bool _isSyncing = false;
   bool _autoBackupEnabled = true;
+  bool _hasUnsyncedLocalChanges = false;
   Timer? _autoBackupDebouncer;
 
+  late final Future<void> _settingsLoaded;
+  Future<void>? _silentSignInFuture;
+
   DriveSyncService() {
-    _loadSettings();
+    _settingsLoaded = _loadSettings();
   }
 
   bool get isSupported => !kIsWeb && (Platform.isMacOS || Platform.isAndroid);
@@ -51,14 +56,36 @@ class DriveSyncService extends ChangeNotifier {
       if (await file.exists()) {
         final raw = await file.readAsString();
         final data = jsonDecode(raw) as Map<String, dynamic>;
-        final saved = data['autoBackupEnabled'];
-        if (saved is bool) {
-          _autoBackupEnabled = saved;
-          notifyListeners();
+        final savedAuto = data['autoBackupEnabled'];
+        if (savedAuto is bool) {
+          _autoBackupEnabled = savedAuto;
         }
+        final savedUnsynced = data['hasUnsyncedLocalChanges'];
+        if (savedUnsynced is bool) {
+          _hasUnsyncedLocalChanges = savedUnsynced;
+        }
+        final savedRemoteTime = data['lastSyncedRemoteTimeUtc'];
+        if (savedRemoteTime is String && savedRemoteTime.isNotEmpty) {
+          _lastSyncedRemoteTimeUtc = DateTime.tryParse(savedRemoteTime)?.toUtc();
+        }
+        notifyListeners();
       }
     } catch (e) {
       debugPrint('Could not load Drive sync settings: $e');
+    }
+  }
+
+  Future<void> _saveSettings() async {
+    try {
+      final file = await _settingsFile();
+      await file.writeAsString(jsonEncode(<String, dynamic>{
+        'autoBackupEnabled': _autoBackupEnabled,
+        'hasUnsyncedLocalChanges': _hasUnsyncedLocalChanges,
+        if (_lastSyncedRemoteTimeUtc != null)
+          'lastSyncedRemoteTimeUtc': _lastSyncedRemoteTimeUtc!.toIso8601String(),
+      }));
+    } catch (e) {
+      debugPrint('Could not save Drive sync settings: $e');
     }
   }
 
@@ -69,15 +96,13 @@ class DriveSyncService extends ChangeNotifier {
       _autoBackupDebouncer?.cancel();
     }
     notifyListeners();
-    try {
-      final file = await _settingsFile();
-      await file.writeAsString(jsonEncode(<String, dynamic>{'autoBackupEnabled': enabled}));
-    } catch (e) {
-      debugPrint('Could not save Drive sync settings: $e');
-    }
+    await _saveSettings();
   }
 
   void scheduleAutoBackup(Future<String> Function() getExportJson) {
+    _hasUnsyncedLocalChanges = true;
+    unawaited(_saveSettings());
+
     if (!isSupported || !isConnected || !_autoBackupEnabled) return;
     _autoBackupDebouncer?.cancel();
     _autoBackupDebouncer = Timer(const Duration(seconds: 5), () async {
@@ -99,6 +124,18 @@ class DriveSyncService extends ChangeNotifier {
 
   Future<void> signInSilently() async {
     if (!isSupported) return;
+    if (_silentSignInFuture != null) {
+      return _silentSignInFuture!;
+    }
+    _silentSignInFuture = _doSignInSilently();
+    try {
+      await _silentSignInFuture;
+    } finally {
+      _silentSignInFuture = null;
+    }
+  }
+
+  Future<void> _doSignInSilently() async {
     try {
       final result = await _authChannel.invokeMapMethod<String, dynamic>(
         'signInSilently',
@@ -113,6 +150,60 @@ class DriveSyncService extends ChangeNotifier {
       // Native auth channel unavailable on this platform.
     } catch (e) {
       debugPrint('Silent Google Sign-In skipped: $e');
+    }
+  }
+
+  /// Automatically pulls the latest Drive backup at app launch when connected
+  /// and auto-sync is enabled, without clobbering unsynced offline edits.
+  Future<String?> pullBackupOnStartup({required bool localIsEmpty}) async {
+    if (!isSupported) return null;
+    try {
+      await _settingsLoaded;
+      if (!_autoBackupEnabled) return null;
+
+      if (!isConnected) {
+        await signInSilently().timeout(const Duration(seconds: 6));
+      }
+      if (!isConnected) return null;
+
+      final token = await _getValidAccessToken().timeout(const Duration(seconds: 6));
+      if (token == null) return null;
+
+      final existingFile = await _findExistingBackupFile(token).timeout(const Duration(seconds: 6));
+      if (existingFile == null) return null;
+
+      _lastBackupTime = existingFile.modifiedTime ?? _lastBackupTime;
+      final remoteUtc = existingFile.modifiedTime?.toUtc();
+      final bool remoteIsNewer = remoteUtc != null &&
+          (_lastSyncedRemoteTimeUtc == null || remoteUtc.isAfter(_lastSyncedRemoteTimeUtc!));
+
+      final bool shouldPull = localIsEmpty || (!_hasUnsyncedLocalChanges && remoteIsNewer);
+      if (!shouldPull) {
+        notifyListeners();
+        return null;
+      }
+
+      final downloadUri = Uri.parse('$_driveFilesEndpoint/${existingFile.id}').replace(
+        queryParameters: <String, String>{'alt': 'media'},
+      );
+      final response = await http
+          .get(downloadUri, headers: _authHeaders(token))
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) {
+        debugPrint('Startup Drive pull failed (${response.statusCode}): ${response.body}');
+        return null;
+      }
+
+      if (remoteUtc != null) {
+        _lastSyncedRemoteTimeUtc = remoteUtc;
+      }
+      _hasUnsyncedLocalChanges = false;
+      await _saveSettings();
+      notifyListeners();
+      return utf8.decode(response.bodyBytes);
+    } catch (e) {
+      debugPrint('Startup Drive pull skipped: $e');
+      return null;
     }
   }
 
@@ -281,7 +372,10 @@ class DriveSyncService extends ChangeNotifier {
       http.Response response;
       if (existingFile != null) {
         final updateUri = Uri.parse('$_driveUploadEndpoint/${existingFile.id}').replace(
-          queryParameters: <String, String>{'uploadType': 'media'},
+          queryParameters: <String, String>{
+            'uploadType': 'media',
+            'fields': 'id,modifiedTime',
+          },
         );
         response = await http.patch(
           updateUri,
@@ -294,7 +388,10 @@ class DriveSyncService extends ChangeNotifier {
       } else {
         final boundary = 'manga_tracker_boundary_${DateTime.now().millisecondsSinceEpoch}';
         final createUri = Uri.parse(_driveUploadEndpoint).replace(
-          queryParameters: <String, String>{'uploadType': 'multipart'},
+          queryParameters: <String, String>{
+            'uploadType': 'multipart',
+            'fields': 'id,modifiedTime',
+          },
         );
 
         final metadataJson = jsonEncode(<String, dynamic>{
@@ -333,7 +430,19 @@ class DriveSyncService extends ChangeNotifier {
         return false;
       }
 
-      _lastBackupTime = DateTime.now();
+      DateTime remoteUtc = DateTime.now().toUtc();
+      try {
+        final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+        final modifiedStr = decoded['modifiedTime'] as String?;
+        if (modifiedStr != null) {
+          remoteUtc = DateTime.tryParse(modifiedStr)?.toUtc() ?? remoteUtc;
+        }
+      } catch (_) {}
+
+      _lastBackupTime = remoteUtc.toLocal();
+      _lastSyncedRemoteTimeUtc = remoteUtc;
+      _hasUnsyncedLocalChanges = false;
+      await _saveSettings();
       _isSyncing = false;
       notifyListeners();
       return true;
@@ -381,6 +490,11 @@ class DriveSyncService extends ChangeNotifier {
       }
 
       _lastBackupTime = existingFile.modifiedTime ?? _lastBackupTime;
+      if (existingFile.modifiedTime != null) {
+        _lastSyncedRemoteTimeUtc = existingFile.modifiedTime!.toUtc();
+      }
+      _hasUnsyncedLocalChanges = false;
+      await _saveSettings();
       _isSyncing = false;
       notifyListeners();
       return utf8.decode(response.bodyBytes);
